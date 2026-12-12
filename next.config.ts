@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
       "*.css": { loaders: ["@tailwindcss/turbopack"], as: "*.css" },
     },
   },
+  allowedDevOrigins: ['192.168.0.245'],
 };
 
 export default nextConfig;

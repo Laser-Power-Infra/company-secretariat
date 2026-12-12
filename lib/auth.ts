@@ -1,5 +1,6 @@
 // Sign-in (email + password, plus Google when configured) and role checks.
-// Nobody can register: an account exists only when an admin adds it on /settings (or the seed made it).
+// Anyone can ask for an account on /signup, but it is made switched off: only an account an admin
+// has switched on in /settings (or added there, or the seed made) can sign in.
 // Client data is confidential, so every page and every action starts with requireUser().
 import { cache } from "react";
 import { redirect } from "next/navigation";

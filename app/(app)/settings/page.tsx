@@ -47,7 +47,7 @@ export default async function SettingsPage() {
           </ActionForm>
         </Card>
 
-        <Card title="Users" sub="Only the people listed here can sign in. Nobody can register on their own.">
+        <Card title="Users" sub="Only people with “Can sign in: Yes” can sign in. Someone who created their own account is listed with “No”: check with that person that the request is theirs before you switch it on, because the email is not verified.">
           <Table>
             <thead>
               <tr>
