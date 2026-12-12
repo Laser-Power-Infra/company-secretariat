@@ -1,0 +1,15 @@
+import { requireUser } from "@/lib/auth";
+import { Card, PageHeader } from "@/components/ui";
+import { CompanyForm } from "@/components/company-forms";
+
+export default async function NewCompanyPage() {
+  await requireUser();
+  return (
+    <>
+      <PageHeader title="New company" sub="It is saved as a Draft. Add its directors, people and licences next, then activate it to list its filings." />
+      <Card>
+        <CompanyForm />
+      </Card>
+    </>
+  );
+}

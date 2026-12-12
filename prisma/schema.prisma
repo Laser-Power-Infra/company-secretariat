@@ -1,0 +1,331 @@
+// Company secretariat compliance register.
+// One company -> the rules that apply to it -> one task per rule, period and subject -> documents and a filing.
+// Dates are calendar days (@db.Date). No row is ever hard-deleted. Every change writes a Log row.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql" // the URL lives in prisma.config.ts (Prisma 7)
+}
+
+enum CompanyType {
+  PRIVATE
+  OPC
+  PUBLIC_UNLISTED
+  LISTED
+  SECTION_8
+  PRODUCER
+  LLP
+}
+
+enum CompanyStatus {
+  DRAFT // being onboarded: the engine ignores it
+  ACTIVE
+  INACTIVE
+}
+
+enum PersonRole {
+  DIRECTOR
+  KMP
+  AUDITOR
+  TAX_AUDITOR
+  ACCOUNTANT
+  CFO
+  RTA
+  SHAREHOLDER
+  HR
+}
+
+enum Frequency {
+  ANNUAL
+  HALF_YEARLY
+  QUARTERLY
+  MONTHLY
+  EVERY_3_YEARS
+  EVENT
+  EXPIRY
+}
+
+enum DueBasis {
+  FY_END
+  AGM
+  PERIOD_END
+  FIXED
+  EVENT
+  EXPIRY
+}
+
+enum PerSubject {
+  NONE
+  DIRECTOR
+  GSTIN
+  LICENCE
+  DSC
+}
+
+enum TaskStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  WAITING_ON_CLIENT
+  READY_TO_FILE
+  FILED
+  NOT_APPLICABLE
+}
+
+enum DocsStatus {
+  NOT_RECEIVED
+  PARTIAL
+  COMPLETE
+}
+
+enum UserRole {
+  ADMIN
+  STAFF
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  role         UserRole @default(STAFF)
+  passwordHash String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+}
+
+// No PAN, Aadhaar or portal passwords are stored anywhere: those stay in the client's Drive folder.
+model Company {
+  id                 String        @id @default(cuid())
+  code               String        @unique // C001
+  name               String
+  shortName          String?
+  cinOrLlpin         String?
+  type               CompanyType
+  flags              String[] // keys of FLAGS in lib/constants.ts
+  status             CompanyStatus @default(DRAFT)
+  incorporationDate  DateTime?     @db.Date
+  roc                String?
+  registeredOffice   String?
+  nicCode            String?
+  states             String?
+  paidUpCapital      Decimal?      @db.Decimal(18, 2)
+  turnoverLastFy     Decimal?      @db.Decimal(18, 2)
+  borrowings         Decimal?      @db.Decimal(18, 2)
+  netWorth           Decimal?      @db.Decimal(18, 2)
+  employeeCount      Int?
+  gstins             String[]
+  lastAgmDate        DateTime?     @db.Date
+  nextAgmDate        DateTime?     @db.Date
+  driveFolderUrl     String?
+  clientContactName  String?
+  clientContactEmail String?
+  loginsHeldBy       String? // who holds the MCA / GST / TRACES logins. Never the passwords.
+  notes              String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  updatedBy          String
+
+  people   Person[]
+  licences Licence[]
+  tasks    Task[]
+  events   Event[]
+  logs     Log[]
+}
+
+// Directors, KMP, auditors, accountants and the rest. The director fields stay empty for the others.
+model Person {
+  id          String     @id @default(cuid())
+  companyId   String
+  company     Company    @relation(fields: [companyId], references: [id])
+  role        PersonRole
+  name        String
+  firm        String?
+  email       String?
+  phone       String?
+  provides    String? // what inputs they owe
+  din         String?
+  designation String?
+  appointedOn DateTime?  @db.Date
+  ceasedOn    DateTime?  @db.Date
+  dscHolder   Boolean    @default(false)
+  dscExpiry   DateTime?  @db.Date
+  kycLastDone DateTime?  @db.Date
+  updatedAt   DateTime   @updatedAt
+  updatedBy   String
+
+  tasks Task[]
+
+  @@index([companyId])
+}
+
+model Licence {
+  id              String    @id @default(cuid())
+  companyId       String
+  company         Company   @relation(fields: [companyId], references: [id])
+  type            String // GST, PF, Factory, FSSAI, RERA, IEC, …
+  number          String?
+  authority       String?
+  state           String?
+  issuedOn        DateTime? @db.Date
+  expiryDate      DateTime? @db.Date
+  renewalLeadDays Int?
+  fileUrl         String?
+  active          Boolean   @default(true)
+  updatedAt       DateTime  @updatedAt
+  updatedBy       String
+
+  tasks Task[]
+
+  @@index([companyId])
+}
+
+// One row per form or return. Due dates and thresholds live here, never in code:
+// an MCA or CBDT extension is one edit to a row, then "Re-run engine".
+model Rule {
+  id               String      @id @default(cuid())
+  code             String      @unique // R-AOC4, E-DIR12, G-GSTR1
+  form             String
+  title            String
+  category         String // key of CATEGORIES
+  appliesToTypes   CompanyType[] // empty = every type
+  requiresFlags    String[] // the company must have all of these
+  excludesFlags    String[] // and none of these
+  condition        String? // "paidUpCapital>=100000000|turnoverLastFy>=500000000": any one test passing is enough
+  frequency        Frequency
+  dueBasis         DueBasis
+  dueOffsetDays    Int         @default(0)
+  fixedDates       String? // FIXED basis: "06-30", or one per period "07-31,10-31,01-31,05-31", or "11" = 11th of the next month
+  internalLeadDays Int         @default(10)
+  perSubject       PerSubject  @default(NONE)
+  anchorYear       Int? // EVERY_3_YEARS: a financial year (start year) in which it falls due
+  eventType        String? // EVENT rules: key of EVENT_TYPES
+  inputsNeeded     String?
+  inputOwner       String? // who provides the inputs, in words
+  ownerRole        PersonRole? // the same, as the Person role the reminder is mailed to
+  signer           String?
+  driveSubfolder   String?
+  penaltyText      String?
+  lawReference     String?
+  notes            String?
+  active           Boolean     @default(true)
+  activeFrom       DateTime?   @db.Date
+  activeTo         DateTime?   @db.Date
+  updatedAt        DateTime    @updatedAt
+  updatedBy        String
+
+  tasks Task[]
+}
+
+// One compliance for one company for one period (and one director / licence / GSTIN where the rule says so).
+model Task {
+  id              String     @id @default(cuid())
+  code            String     @unique // T-C001-R-AOC4-2026: the engine's key, so a re-run never duplicates
+  companyId       String
+  company         Company    @relation(fields: [companyId], references: [id])
+  ruleId          String
+  rule            Rule       @relation(fields: [ruleId], references: [id])
+  fy              Int // financial year (start year) the engine made it for
+  periodLabel     String
+  periodStart     DateTime?  @db.Date
+  periodEnd       DateTime?  @db.Date
+  dueDate         DateTime   @db.Date
+  internalDueDate DateTime   @db.Date
+  status          TaskStatus @default(NOT_STARTED)
+  docsStatus      DocsStatus @default(NOT_RECEIVED)
+  autoNa          Boolean    @default(false) // set Not applicable by the engine, so the engine may reopen it
+  waitingOn       String?
+  owner           String?
+  docsFolderUrl   String?
+  lastReminderOn  DateTime?  @db.Date
+  notes           String?
+  subjectKey      String     @default("")
+  personId        String?
+  person          Person?    @relation(fields: [personId], references: [id])
+  licenceId       String?
+  licence         Licence?   @relation(fields: [licenceId], references: [id])
+  eventId         String?
+  event           Event?     @relation(fields: [eventId], references: [id])
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  updatedBy       String
+
+  documents Document[]
+  filing    Filing?
+  logs      Log[]
+
+  @@index([companyId, status])
+  @@index([dueDate])
+}
+
+model Document {
+  id           String    @id @default(cuid())
+  taskId       String
+  task         Task      @relation(fields: [taskId], references: [id])
+  fileName     String
+  driveUrl     String?
+  receivedOn   DateTime  @db.Date
+  receivedFrom String?
+  verifiedBy   String?
+  verifiedOn   DateTime? @db.Date
+  rejectedNote String? // why it was sent back
+  createdBy    String
+
+  @@index([taskId])
+}
+
+model Filing {
+  taskId     String   @id
+  task       Task     @relation(fields: [taskId], references: [id])
+  srnOrAck   String
+  filedOn    DateTime @db.Date
+  feesPaid   Decimal? @db.Decimal(14, 2)
+  lateFee    Decimal? @db.Decimal(14, 2)
+  challanUrl String?
+  ackUrl     String?
+  filedBy    String
+}
+
+model Event {
+  id         String   @id @default(cuid())
+  companyId  String
+  company    Company  @relation(fields: [companyId], references: [id])
+  eventType  String // key of EVENT_TYPES
+  eventDate  DateTime @db.Date
+  reportedOn DateTime @default(now())
+  details    String?
+  reportedBy String
+
+  tasks Task[]
+
+  @@index([companyId])
+}
+
+// Append-only audit trail: every change, every reminder (with its text, for pasting into WhatsApp), every job run.
+model Log {
+  id          String   @id @default(cuid())
+  at          DateTime @default(now())
+  companyId   String?
+  company     Company? @relation(fields: [companyId], references: [id])
+  taskId      String?
+  task        Task?    @relation(fields: [taskId], references: [id])
+  action      String
+  channel     String   @default("APP") // APP, EMAIL, JOB
+  recipient   String?
+  messageText String?
+  changes     Json?
+  by          String
+
+  @@index([companyId, at])
+  @@index([taskId])
+  @@index([at])
+}
+
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+  updatedBy String
+}
