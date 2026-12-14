@@ -5,6 +5,7 @@ import { requireUser } from "@/lib/auth";
 import { ActionForm } from "@/components/action-form";
 import { Card, Chip, FORM_GRID, Input, PageHeader, Select, Table, Textarea, inr, inputClass } from "@/components/ui";
 import { DOCS_TONE, STATUS_TONE } from "@/components/task-table";
+import { MAIL_ROW, MailTable } from "@/components/mail-table";
 import { addDocument, recordFiling, updateTask, verifyDocument } from "@/actions/tasks";
 import { DOCS_STATUS, TASK_STATUS } from "@/lib/constants";
 import { daysBetween, fmt, fmtTime, iso, today } from "@/lib/dates";
@@ -18,7 +19,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[id]">) {
   const { id } = await params;
   const t = await prisma.task.findUnique({
     where: { id },
-    include: { rule: true, company: true, person: true, licence: true, event: true, filing: true, documents: { orderBy: { receivedOn: "asc" } }, logs: { orderBy: { at: "desc" }, take: 50 } },
+    include: { rule: true, company: true, person: true, licence: true, event: true, filing: true, documents: { orderBy: { receivedOn: "asc" } }, logs: { orderBy: { at: "desc" }, take: 50 }, mails: { include: MAIL_ROW, orderBy: { receivedAt: "desc" } } },
   });
   if (!t) notFound();
   const now = today();
@@ -150,6 +151,12 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[id]">) {
             </div>
           </ActionForm>
         </Card>
+
+        {t.mails.length > 0 && (
+          <Card title={`Related mails (${t.mails.length})`} sub="Mail matters linked to this task.">
+            <MailTable mails={t.mails} today={now} company={false} />
+          </Card>
+        )}
 
         <Card title="History">
           <ul className="space-y-3 text-sm">

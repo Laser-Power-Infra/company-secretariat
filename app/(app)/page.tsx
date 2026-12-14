@@ -1,10 +1,13 @@
-// Dashboard: the five panels of Puja's sample, over live tasks. The company and area filters apply to every panel.
+// Dashboard: the five panels of Puja's sample, over live tasks, plus the mail matters that need action.
+// The company and area filters apply to every panel (mail matters have no area, so only the company filter applies to them).
 // Nothing is loaded whole: counts are counted by the database, and each table asks for one page (URL: cp, page, chp).
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { BAR, Card, Chip, EmptyState, LinkButton, PageHeader, Pager, SEG, Table, btnClass, inputClass, pageArgs, pageOf, segItem, type Tone } from "@/components/ui";
 import { DOCS_TONE, TASK_ROW, TaskTable } from "@/components/task-table";
+import { MAIL_ROW, MAIL_URGENT, MailTable } from "@/components/mail-table";
+import { mailWhere } from "@/lib/mail-matters";
 import { CATEGORIES, COMPANY_TYPES, DOCS_STATUS, FLAGS } from "@/lib/constants";
 import { addDays, day, fmt, fyOf, iso, today } from "@/lib/dates";
 import { health, isOverdue, tone, where, type Health } from "@/lib/status";
@@ -18,7 +21,7 @@ const DOCS = ["COMPLETE", "PARTIAL", "NOT_RECEIVED"] as const;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 /** One line of "Status by company", counted by the database. `next` is "YYYY-MM-DD|form". */
-type CompanyRow = { id: string; name: string; type: CompanyType; flags: string[]; overdue: number; soon: number; open: number; docs: number; complete: number; partial: number; next: string | null };
+type CompanyRow = { id: string; name: string; type: CompanyType; flags: string[]; overdue: number; soon: number; open: number; mail: number; docs: number; complete: number; partial: number; next: string | null };
 
 export default async function Dashboard({ searchParams }: PageProps<"/">) {
   await requireUser();
@@ -47,7 +50,9 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
   const openSql = Prisma.sql`t.status NOT IN ('FILED', 'NOT_APPLICABLE')`;
   const [day0, day30] = [iso(now), iso(addDays(now, 30))]; // sent as text and cast, so the database's time zone cannot shift the day
 
-  const [companies, overdue, soon, missing, filed, shownTotal, shown, chaseTotal, chase, worst, rows, cal, forms] = await Promise.all([
+  const mailW = { ...(company && { companyId: company }), ...mailWhere.open };
+
+  const [companies, overdue, soon, missing, filed, shownTotal, shown, chaseTotal, chase, worst, rows, cal, forms, mailOpen, mailLate, mails] = await Promise.all([
     prisma.company.findMany({ where: { status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }), // the filter's options
     prisma.task.count({ where: { ...W, ...VIEW_WHERE.overdue } }),
     prisma.task.count({ where: { ...W, ...VIEW_WHERE.next30 } }),
@@ -64,6 +69,7 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
         COUNT(t.id) FILTER (WHERE ${openSql} AND t."dueDate" < ${day0}::date)::int AS overdue,
         COUNT(t.id) FILTER (WHERE ${openSql} AND t."dueDate" BETWEEN ${day0}::date AND ${day30}::date)::int AS soon,
         COUNT(t.id) FILTER (WHERE ${openSql})::int AS open,
+        (SELECT COUNT(*)::int FROM "MailMatter" mm WHERE mm."companyId" = c.id AND mm.status IN ('PENDING', 'IN_PROGRESS')) AS mail,
         COUNT(t.id) FILTER (WHERE ${openSql} AND t."docsStatus" <> 'COMPLETE')::int AS docs,
         COUNT(t.id) FILTER (WHERE ${openSql} AND t."docsStatus" = 'COMPLETE')::int AS complete,
         COUNT(t.id) FILTER (WHERE ${openSql} AND t."docsStatus" = 'PARTIAL')::int AS partial,
@@ -79,8 +85,19 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
     // Calendar: the visible month only, already grouped by day, rule and status.
     prisma.task.groupBy({ by: ["dueDate", "ruleId", "status"], where: { ...W, status: { not: "NOT_APPLICABLE" }, dueDate: { gte: first, lte: last } }, _count: { _all: true }, _min: { companyId: true } }),
     prisma.rule.findMany({ select: { id: true, form: true } }),
+    prisma.mailMatter.count({ where: mailW }),
+    prisma.mailMatter.count({ where: { ...mailW, ...mailWhere.overdue(now) } }),
+    prisma.mailMatter.findMany({ where: mailW, include: MAIL_ROW, orderBy: [...MAIL_URGENT], take: 5 }),
   ]);
 
+  const mailCard = (
+    <Card title={`Mail matters needing action (${mailOpen})`} sub="The 5 most urgent regulator mails. The company filter applies here; the area filter does not, because mail categories (CIBIL, CRIF, RBI) are not rule areas.">
+      <MailTable mails={mails} today={now} empty="No mail matter needs action." />
+      <LinkButton href={company ? `/mail?company=${company}` : "/mail"} variant="secondary" className="mt-3">See all mail matters</LinkButton>
+    </Card>
+  );
+
+  // No company yet: there are no filings to show, but mail matters do not need one, so they are still listed.
   if (!companies.length)
     return (
       <>
@@ -88,6 +105,7 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
         <EmptyState>
           No active company yet. <Link href="/companies" className="text-blue-700 underline">Add and activate a company</Link> to list its filings.
         </EmptyState>
+        <div className="mt-5">{mailCard}</div>
       </>
     );
 
@@ -123,16 +141,17 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         {(
           [
-            [overdue, "Overdue (past due, not filed)", "text-red-700", link({ view: "overdue" })],
-            [soon, "Due in the next 30 days", "text-amber-700", link({ view: "next30" })],
+            [overdue, "Overdue (past due, not filed)", "text-red-700", `${link({ view: "overdue" })}#filings`],
+            [soon, "Due in the next 30 days", "text-amber-700", `${link({ view: "next30" })}#filings`],
             [missing, "Open tasks still missing documents", "text-slate-900", "#documents"],
-            [filed, "Filed since last financial year began", "text-green-700", link({ view: "filed" })],
+            [filed, "Filed since last financial year began", "text-green-700", `${link({ view: "filed" })}#filings`],
+            [mailOpen, `Mail matters needing action (${mailLate} overdue)`, mailLate ? "text-red-700" : "text-slate-900", company ? `/mail?company=${company}` : "/mail"],
           ] as const
         ).map(([n, label, ink, href]) => (
-          <Link key={label} href={`${href}${href.startsWith("#") ? "" : "#filings"}`} className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm hover:border-blue-600 focus-visible:outline-2 focus-visible:outline-blue-700">
+          <Link key={label} href={href} className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm hover:border-blue-600 focus-visible:outline-2 focus-visible:outline-blue-700">
             <div className={`text-3xl leading-10 font-bold tabular-nums md:text-4xl ${ink}`}>{n}</div>
             <div className="text-xs font-medium text-slate-600">{label}</div>
           </Link>
@@ -176,6 +195,7 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
                 <th className="text-right">Overdue</th>
                 <th className="text-right">Due 30d</th>
                 <th className="text-right">Open</th>
+                <th className="text-right">Mail open</th>
                 <th>Next due</th>
                 <th className="text-right">Docs pending</th>
               </tr>
@@ -190,6 +210,7 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
                   <td className={`text-right tabular-nums ${r.overdue ? "font-medium text-red-700" : ""}`}>{r.overdue}</td>
                   <td className="text-right tabular-nums">{r.soon}</td>
                   <td className="text-right tabular-nums">{r.open}</td>
+                  <td className="text-right tabular-nums">{r.mail ? <Link href={`/mail?company=${r.id}`} className="text-blue-700 underline">{r.mail}</Link> : 0}</td>
                   <td className="whitespace-nowrap">{r.next ? `${fmt(new Date(r.next.slice(0, 10)))} · ${r.next.slice(11)}` : "–"}</td>
                   <td className="text-right tabular-nums">{r.docs}</td>
                 </tr>
@@ -252,6 +273,8 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
           <TaskTable tasks={shown} today={now} empty={view === "overdue" ? "Nothing is overdue." : "Nothing in this view."} />
           <Pager path="/" params={{ ...keep, ...pages }} hash="#filings" page={page} total={shownTotal} />
         </Card>
+
+        {mailCard}
 
         <Card title="Document status of open tasks" sub="Each bar is one company's open tasks, split by whether the documents for them have come in. Same companies as the table at the top.">
           <p id="documents" className="mb-2 flex flex-wrap gap-4 text-xs text-slate-600">

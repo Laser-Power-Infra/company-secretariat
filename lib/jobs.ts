@@ -6,6 +6,7 @@ import { getSettings } from "@/lib/settings";
 import { openYear } from "@/lib/open-year";
 import { addDays, daysBetween, fmt, fyOf, iso, today } from "@/lib/dates";
 import { isDueSoon, isOverdue } from "@/lib/status";
+import { mailWhere } from "@/lib/mail-matters";
 import { EVENT_TYPES } from "@/lib/constants";
 
 const BY = "job";
@@ -86,7 +87,7 @@ export async function dailyReminders() {
   return { tasks: tasks.length, mails: groups.size - notSent, notSent };
 }
 
-/** Every Monday: what is overdue and what falls due in the next 7 days, by company, with the late-fee exposure. */
+/** Every Monday: what is overdue and what falls due in the next 7 days, by company, with the late-fee exposure. Then the same for mail matters. */
 export async function weeklyDigest() {
   const s = await getSettings();
   const now = today();
@@ -103,10 +104,16 @@ export async function weeklyDigest() {
     }),
     "",
   ]);
-  const subject = `Compliance this week: ${overdue} overdue, ${tasks.length - overdue} due in 7 days`;
-  const r = tasks.length && s.pujaEmail ? await sendMail({ to: [s.pujaEmail], subject, text: text.join("\n") }) : { status: "SKIPPED", error: tasks.length ? "No digest email in settings" : "Nothing due" };
+  // Mail matters: open ones that are overdue or due within 7 days. An unmapped one is listed under the name the AI read.
+  const mails = await prisma.mailMatter.findMany({ where: { ...mailWhere.open, dueDate: { lte: addDays(now, 7) } }, include: { company: { select: { name: true } } }, orderBy: { dueDate: "asc" } });
+  if (mails.length) text.push("MAIL MATTERS", "");
+  for (const [name, list] of Map.groupBy(mails, (m) => m.company?.name ?? `${m.companyRaw || "No company named"} (unmapped)`))
+    text.push(name, ...list.map((m) => `  ${m.dueDate! < now ? `OVERDUE ${daysBetween(m.dueDate!, now)} days` : `due ${fmt(m.dueDate)}`}: ${m.subject}.${m.actionRequired ? ` Action: ${m.actionRequired}` : ""}`), "");
+  const any = tasks.length + mails.length > 0;
+  const subject = `Compliance this week: ${overdue} overdue, ${tasks.length - overdue} due in 7 days${mails.length ? `, ${mails.length} mail matters` : ""}`;
+  const r = any && s.pujaEmail ? await sendMail({ to: [s.pujaEmail], subject, text: text.join("\n") }) : { status: "SKIPPED", error: any ? "No digest email in settings" : "Nothing due" };
   await prisma.log.create({ data: { action: `weekly digest ${r.status.toLowerCase()}${r.error ? `: ${r.error}` : ""}`, channel: "EMAIL", recipient: s.pujaEmail || null, messageText: text.join("\n") || null, by: BY } });
-  return { overdue, dueIn7Days: tasks.length - overdue, mail: r.status };
+  return { overdue, dueIn7Days: tasks.length - overdue, mailMatters: mails.length, mail: r.status };
 }
 
 /** Early each month: ask every client whether any event happened last month (director change, allotment, charge, …). */

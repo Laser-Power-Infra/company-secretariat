@@ -30,9 +30,10 @@ export default async function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings" />
+      {!process.env.MAIL_INGEST_KEY && <Banner>The mail feed is not connected yet (MAIL_INGEST_KEY). n8n cannot post mail matters until it is set.</Banner>}
       {!mailReady && <Banner>Mail is not connected yet (N8N_MAIL_URL, N8N_MAIL_KEY). Reminders are written to the audit trail but not sent.</Banner>}
       <div className="grid gap-5">
-        <Card title="Reminders and rule groups">
+        <Card title="Reminders, rule groups and the mail feed">
           <ActionForm action={saveSettings} submit="Save settings">
             <div className={FORM_GRID}>
               <Input name="reminderDays" label="Remind this many days before the internal due date" required defaultValue={s.raw.reminderDays} hint="Comma separated: 30,15,7,1" />
@@ -43,6 +44,11 @@ export default async function SettingsPage() {
                 <p className="text-xs text-slate-600">While this is off, no mail reaches a client: each reminder goes to the digest email, marked with who it was meant for.</p>
               </div>
               <CheckGroup name="enabledCategories" legend="Rule groups that create tasks" hint="Switch GST, income tax or labour off if those returns are not handled here." options={CATEGORIES} selected={s.enabledCategories} />
+              <div className="sm:col-span-2 lg:col-span-3">
+                <Checkbox name="mailIngestEnabled" label="Accept mail matters from n8n" defaultChecked={s.mailIngestEnabled} />
+                <p className="text-xs text-slate-600">While this is off, n8n is told to try again later. Nothing is lost: every mail is still in the sheet.</p>
+              </div>
+              <Input name="mailImportFrom" label="Old sheet rows: Done if received before" type="date" defaultValue={s.raw.mailImportFrom} hint="Only for the one-off load of old rows. Blank = every old row comes in as Pending." />
             </div>
           </ActionForm>
         </Card>

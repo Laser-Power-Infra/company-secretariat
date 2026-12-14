@@ -9,6 +9,7 @@ export type LogEntry = {
   by: string;
   companyId?: string | null;
   taskId?: string | null;
+  mailId?: string | null;
   channel?: "APP" | "EMAIL" | "JOB";
   recipient?: string;
   messageText?: string;

@@ -8,8 +8,8 @@
 // Every call needs the secret JOBS_API_KEY, as   x-api-key: <secret>   or   Authorization: Bearer <secret>.
 //   GET   checks the secret only and answers {"auth":"ok"}. It does not run the job.
 //   POST  runs the job and answers {"success": true|false, …}. Every run writes a Log row.
-import { createHash, timingSafeEqual } from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import { hasKey } from "@/lib/api-key";
 import { dailyReminders, eventAsk, weeklyDigest, yearOpener } from "@/lib/jobs";
 
 export const maxDuration = 300;
@@ -21,14 +21,7 @@ const JOBS: Record<string, () => Promise<object>> = {
   "event-ask": eventAsk,
 };
 
-const digest = (s: string) => createHash("sha256").update(s).digest();
-
-function allowed(req: Request) {
-  const secret = process.env.JOBS_API_KEY;
-  const given = req.headers.get("x-api-key") ?? (req.headers.get("authorization") ?? "").replace(/^Bearer /, "");
-  // Hashing first gives equal lengths, so the compare takes the same time for any input.
-  return !!secret && timingSafeEqual(digest(given), digest(secret));
-}
+const allowed = (req: Request) => hasKey(req, process.env.JOBS_API_KEY);
 
 type Ctx = { params: Promise<{ job: string }> };
 

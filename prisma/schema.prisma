@@ -86,6 +86,21 @@ enum UserRole {
   STAFF
 }
 
+enum MailPriority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum MailStatus {
+  PENDING // needs action
+  IN_PROGRESS
+  DONE
+  INFO_ONLY // n8n said no action is needed
+  NOT_RELEVANT // the AI kept it, a person says it is not a CS matter
+  DUPLICATE // the same notice sent again: see duplicateOfId
+}
+
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
@@ -133,6 +148,8 @@ model Company {
   tasks    Task[]
   events   Event[]
   logs     Log[]
+  mails    MailMatter[]
+  aliases  CompanyAlias[]
 }
 
 // Directors, KMP, auditors, accountants and the rest. The director fields stay empty for the others.
@@ -185,8 +202,8 @@ model Licence {
 // One row per form or return. Due dates and thresholds live here, never in code:
 // an MCA or CBDT extension is one edit to a row, then "Re-run engine".
 model Rule {
-  id               String      @id @default(cuid())
-  code             String      @unique // R-AOC4, E-DIR12, G-GSTR1
+  id               String        @id @default(cuid())
+  code             String        @unique // R-AOC4, E-DIR12, G-GSTR1
   form             String
   title            String
   category         String // key of CATEGORIES
@@ -196,10 +213,10 @@ model Rule {
   condition        String? // "paidUpCapital>=100000000|turnoverLastFy>=500000000": any one test passing is enough
   frequency        Frequency
   dueBasis         DueBasis
-  dueOffsetDays    Int         @default(0)
+  dueOffsetDays    Int           @default(0)
   fixedDates       String? // FIXED basis: "06-30", or one per period "07-31,10-31,01-31,05-31", or "11" = 11th of the next month
-  internalLeadDays Int         @default(10)
-  perSubject       PerSubject  @default(NONE)
+  internalLeadDays Int           @default(10)
+  perSubject       PerSubject    @default(NONE)
   anchorYear       Int? // EVERY_3_YEARS: a financial year (start year) in which it falls due
   eventType        String? // EVENT rules: key of EVENT_TYPES
   inputsNeeded     String?
@@ -210,10 +227,10 @@ model Rule {
   penaltyText      String?
   lawReference     String?
   notes            String?
-  active           Boolean     @default(true)
-  activeFrom       DateTime?   @db.Date
-  activeTo         DateTime?   @db.Date
-  updatedAt        DateTime    @updatedAt
+  active           Boolean       @default(true)
+  activeFrom       DateTime?     @db.Date
+  activeTo         DateTime?     @db.Date
+  updatedAt        DateTime      @updatedAt
   updatedBy        String
 
   tasks Task[]
@@ -255,6 +272,7 @@ model Task {
   documents Document[]
   filing    Filing?
   logs      Log[]
+  mails     MailMatter[]
 
   @@index([companyId, status])
   @@index([dueDate])
@@ -305,14 +323,16 @@ model Event {
 
 // Append-only audit trail: every change, every reminder (with its text, for pasting into WhatsApp), every job run.
 model Log {
-  id          String   @id @default(cuid())
-  at          DateTime @default(now())
+  id          String      @id @default(cuid())
+  at          DateTime    @default(now())
   companyId   String?
-  company     Company? @relation(fields: [companyId], references: [id])
+  company     Company?    @relation(fields: [companyId], references: [id])
   taskId      String?
-  task        Task?    @relation(fields: [taskId], references: [id])
+  task        Task?       @relation(fields: [taskId], references: [id])
+  mailId      String?
+  mail        MailMatter? @relation(fields: [mailId], references: [id])
   action      String
-  channel     String   @default("APP") // APP, EMAIL, JOB
+  channel     String      @default("APP") // APP, EMAIL, JOB
   recipient   String?
   messageText String?
   changes     Json?
@@ -320,7 +340,55 @@ model Log {
 
   @@index([companyId, at])
   @@index([taskId])
+  @@index([mailId])
   @@index([at])
+}
+
+// One regulator mail that n8n judged a CS matter (POST /api/mail-matters). The Gmail message id is the key,
+// so a resend never makes a second row. No mail body is stored: only the AI's summary.
+model MailMatter {
+  id             String       @id @default(cuid())
+  messageId      String       @unique
+  mailbox        String
+  receivedAt     DateTime // a moment in UTC, shown in IST
+  fromText       String
+  subject        String
+  category       String // "CRIF", "RBI - DAKSH", … as n8n sends it
+  priority       MailPriority
+  actionRequired String
+  dueDate        DateTime?    @db.Date
+  summary        String
+  gmailLink      String
+  companyRaw     String // the AI's company text, kept as it came
+  companyId      String? // null = not matched to a company yet (the Unmapped view)
+  company        Company?     @relation(fields: [companyId], references: [id])
+  status         MailStatus   @default(PENDING)
+  taskId         String? // the compliance task this mail is about, if any
+  task           Task?        @relation(fields: [taskId], references: [id])
+  duplicateOfId  String? // DUPLICATE: the first copy of the notice
+  note           String?
+  doneAt         DateTime?
+  doneBy         String?
+  source         String       @default("n8n") // "n8n", or "import" for the one-off load of old sheet rows
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  updatedBy      String
+
+  logs Log[]
+
+  @@index([companyId, status])
+  @@index([status, dueDate])
+  @@index([mailbox, receivedAt])
+}
+
+// A spelling of a company name the AI has produced, mapped once to a company. `alias` is the normalised key (lib/mail-matters.ts).
+model CompanyAlias {
+  id        String   @id @default(cuid())
+  alias     String   @unique
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id])
+  createdAt DateTime @default(now())
+  createdBy String
 }
 
 model Setting {

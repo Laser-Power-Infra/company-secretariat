@@ -41,6 +41,20 @@ Mail goes out through an n8n webhook (`N8N_MAIL_URL`, `N8N_MAIL_KEY`). Until "re
 is ticked in Settings, no mail reaches a client: each one goes to the digest email instead.
 A reminder whose mail failed is counted in `notSent` and is tried again the next time the job runs that day.
 
+## Mail matters
+
+n8n's mail tracker ("Matters for CS") reads the mailboxes and posts each CS matter to `POST /api/mail-matters` with the
+header `x-api-key: <MAIL_INGEST_KEY>` (one HTTP Request node, "Send to dashboard"). The fields are listed in
+`lib/mail-matters.ts`; the answers are listed at the top of `app/api/mail-matters/route.ts`.
+
+- The Gmail Message ID is the key: posting the same mail again answers `"exists"` and changes nothing.
+- The same notice sent again within 72 hours is kept as a Repeat under the first one.
+- The company is matched by a remembered name, then full name, short name or CIN. Unmatched mails wait in the
+  Unmapped view of the Mail matters page.
+- Status (Done, In progress, notes) lives only in this app. Nothing is written back to the Google Sheet.
+- Old sheet rows are loaded once by posting them to the same endpoint with `"source": "import"`; the setting
+  "Old sheet rows: Done if received before" decides which come in as Done.
+
 ## Checks
 
 `npm run typecheck` · `npm run lint` · `npm test` · `npm run build`

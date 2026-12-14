@@ -83,6 +83,17 @@ export const TASK_STATUS = {
   NOT_APPLICABLE: "Not applicable",
 } as const;
 
+export const MAIL_STATUS = {
+  PENDING: "Pending",
+  IN_PROGRESS: "In progress",
+  DONE: "Done",
+  INFO_ONLY: "Info only",
+  NOT_RELEVANT: "Not relevant",
+  DUPLICATE: "Repeat",
+} as const;
+
+export const MAIL_PRIORITY = { HIGH: "High", MEDIUM: "Medium", LOW: "Low" } as const;
+
 export const DOCS_STATUS = { NOT_RECEIVED: "Not received", PARTIAL: "Partial", COMPLETE: "Complete" } as const;
 
 export const FREQUENCIES = {

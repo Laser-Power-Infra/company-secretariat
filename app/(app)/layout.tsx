@@ -8,6 +8,7 @@ import { btnClass } from "@/components/ui";
 const NAV = [
   { href: "/", label: "Dashboard" },
   { href: "/tasks", label: "Tasks" },
+  { href: "/mail", label: "Mail matters" },
   { href: "/companies", label: "Companies" },
   { href: "/events", label: "Events" },
   { href: "/rules", label: "Rules" },

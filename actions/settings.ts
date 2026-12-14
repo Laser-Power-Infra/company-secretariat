@@ -8,6 +8,7 @@ import { f, readForm } from "@/lib/form";
 import { diff, log } from "@/lib/log";
 import { hashPassword } from "@/lib/password";
 import { getSettings, type SettingKey } from "@/lib/settings";
+import { iso } from "@/lib/dates";
 import { CATEGORIES, type ActionState } from "@/lib/constants";
 
 const settingsSchema = z.object({
@@ -16,6 +17,8 @@ const settingsSchema = z.object({
   senderName: f.optText,
   clientMailApproved: f.bool,
   enabledCategories: z.array(z.enum(Object.keys(CATEGORIES) as [string, ...string[]])),
+  mailIngestEnabled: f.bool,
+  mailImportFrom: f.optDate,
 });
 
 export async function saveSettings(_prev: ActionState, fd: FormData): Promise<ActionState> {
@@ -28,6 +31,8 @@ export async function saveSettings(_prev: ActionState, fd: FormData): Promise<Ac
     senderName: data.senderName ?? "",
     clientMailApproved: String(data.clientMailApproved),
     enabledCategories: data.enabledCategories.join(","),
+    mailIngestEnabled: String(data.mailIngestEnabled),
+    mailImportFrom: iso(data.mailImportFrom),
   };
   const changes = diff((await getSettings()).raw, next);
   if (!Object.keys(changes).length) return { ok: true, message: "Nothing changed." };

@@ -5,6 +5,8 @@ import { ActionForm } from "@/components/action-form";
 import { Banner, Card, Chip, LinkButton, PageHeader, Table, inputClass } from "@/components/ui";
 import { CompanyForm, LicenceForm, PersonForm } from "@/components/company-forms";
 import { TASK_ROW, TaskTable } from "@/components/task-table";
+import { MAIL_ROW, MAIL_URGENT, MailTable } from "@/components/mail-table";
+import { mailWhere } from "@/lib/mail-matters";
 import { runEngine, setCompanyStatus } from "@/actions/companies";
 import { COMPANY_TYPES, PERSON_ROLES } from "@/lib/constants";
 import { fmt, fyLabel, fyOf, today } from "@/lib/dates";
@@ -24,7 +26,13 @@ export default async function CompanyPage({ params }: PageProps<"/companies/[id]
   const fy = fyOf(now);
   // The next 15 open tasks only: the full, paged list is on the Tasks page.
   const mine = { companyId: c.id, ...where.open };
-  const [openCount, open] = await Promise.all([prisma.task.count({ where: mine }), prisma.task.findMany({ where: mine, include: TASK_ROW, orderBy: [{ dueDate: "asc" }, { code: "asc" }], take: 15 })]);
+  const myMail = { companyId: c.id, ...mailWhere.open };
+  const [openCount, open, mailCount, mails] = await Promise.all([
+    prisma.task.count({ where: mine }),
+    prisma.task.findMany({ where: mine, include: TASK_ROW, orderBy: [{ dueDate: "asc" }, { code: "asc" }], take: 15 }),
+    prisma.mailMatter.count({ where: myMail }),
+    prisma.mailMatter.findMany({ where: myMail, include: MAIL_ROW, orderBy: [...MAIL_URGENT], take: 15 }),
+  ]);
   const hidden = <input type="hidden" name="id" value={c.id} />;
 
   return (
@@ -73,6 +81,11 @@ export default async function CompanyPage({ params }: PageProps<"/companies/[id]
           {c.status !== "DRAFT" && (
             <LinkButton href={`/tasks?company=${c.id}&view=open`} variant="secondary" className="mt-3">All tasks of this company</LinkButton>
           )}
+        </Card>
+
+        <Card title={`Mail matters needing action (${mailCount})`} sub={mailCount > 15 ? "The 15 most urgent." : "Regulator mails about this company."}>
+          <MailTable mails={mails} today={now} company={false} empty="No mail matter needs action." />
+          <LinkButton href={`/mail?company=${c.id}&view=all`} variant="secondary" className="mt-3">All mail matters of this company</LinkButton>
         </Card>
 
         <Card title="Profile">
