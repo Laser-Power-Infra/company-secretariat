@@ -5,7 +5,7 @@ const db = vi.hoisted(() => {
     mails: [] as Record<string, unknown>[],
     aliases: [] as Record<string, unknown>[],
     logs: [] as Record<string, unknown>[],
-    user: { email: "admin@x.in", name: "A", role: "ADMIN" },
+    user: { email: "admin@x.in", name: "A", role: "ADMIN", companyIds: null as string[] | null },
     mailMatter: {
       findUniqueOrThrow: async ({ where }: { where: { id: string } }) => self.mails.find((m) => m.id === where.id)!,
       findMany: async ({ where }: { where: { id: { not: string } } }) => self.mails.filter((m) => m.companyId == null && m.id !== where.id.not),
@@ -36,7 +36,7 @@ const form = (o: Record<string, string>) => {
 };
 
 beforeEach(() => {
-  db.user = { email: "admin@x.in", name: "A", role: "ADMIN" };
+  db.user = { email: "admin@x.in", name: "A", role: "ADMIN", companyIds: null as string[] | null };
   db.aliases.length = db.logs.length = 0;
   db.mails.splice(0, Infinity, row("1", "AJ Finance Pvt Limited"), row("2", "A.J. FINANCE PRIVATE LIMITED."), row("3", "UIC Wires"));
 });
@@ -72,4 +72,16 @@ test("Done records who and when; reopening clears it; Repeat cannot be set by ha
   expect(db.mails[2]).toMatchObject({ status: "PENDING", doneAt: null, doneBy: null });
   expect((await setMailStatus(null, form({ id: "3", status: "DUPLICATE" })))?.ok).toBe(false);
   expect((await saveMail(null, form({ id: "3", status: "DUPLICATE" })))?.ok).toBe(false);
+});
+
+test("staff limited to one company cannot touch another company's mail, or move a mail out of their companies", async () => {
+  db.user = { email: "s@x.in", name: "S", role: "STAFF", companyIds: ["aj"] };
+  db.mails[0].companyId = "aj";
+  db.mails[1].companyId = "uic";
+  await expect(setMailStatus(null, form({ id: "2", status: "DONE" }))).rejects.toThrow("access");
+  await expect(saveMail(null, form({ id: "3", companyId: "aj" }))).rejects.toThrow("access"); // unmapped
+  expect((await saveMail(null, form({ id: "1", companyId: "uic" })))?.ok).toBe(false);
+  expect((await saveMail(null, form({ id: "1" })))?.ok).toBe(false);
+  expect((await setMailStatus(null, form({ id: "1", status: "DONE" })))?.ok).toBe(true);
+  expect(db.mails.map((m) => m.status)).toEqual(["DONE", "PENDING", "PENDING"]);
 });

@@ -45,13 +45,18 @@ export async function saveSettings(_prev: ActionState, fd: FormData): Promise<Ac
   return { ok: true, message: changes.enabledCategories ? "Saved. Run the engine (Rules page) so the task list follows the switched groups." : "Saved." };
 }
 
-const userSchema = z.object({ email: f.text.pipe(z.email("is not a valid email")), name: f.text, role: z.enum(["ADMIN", "STAFF"]), active: f.bool, password: f.optText });
+const userSchema = z.object({ email: f.text.pipe(z.email("is not a valid email")), name: f.text, role: z.enum(["ADMIN", "STAFF"]), active: f.bool, allCompanies: f.bool, companyIds: z.array(z.string()), password: f.optText });
 
 export async function saveUser(_prev: ActionState, fd: FormData): Promise<ActionState> {
   const admin = await requireAdmin();
-  const { data, error } = readForm(userSchema, fd);
+  const { data, error } = readForm(userSchema, fd, ["companyIds"]);
   if (error) return error;
   const { password, ...rest } = data;
+  // An admin always sees every company, so a list is kept only for staff without "Every company".
+  if (rest.role === "ADMIN") rest.allCompanies = true;
+  const companies = await prisma.company.findMany({ orderBy: { code: "asc" }, select: { id: true, code: true } });
+  rest.companyIds = rest.allCompanies ? [] : companies.filter((c) => data.companyIds.includes(c.id)).map((c) => c.id);
+  const codes = (ids: string[]) => companies.filter((c) => ids.includes(c.id)).map((c) => c.code); // the audit trail shows C001, not an id
   const email = rest.email.toLowerCase();
   // 200 cap: scrypt cost grows with input.
   if (password && (password.length < 8 || password.length > 200)) return { ok: false, message: "Password must be 8 to 200 characters." };
@@ -61,8 +66,9 @@ export async function saveUser(_prev: ActionState, fd: FormData): Promise<Action
   await prisma.$transaction(async (tx) => {
     await tx.user.upsert({ where: { email }, create: row, update: row });
     // The password itself is never logged.
-    await log({ action: `${before ? "user edited" : "user added"}: ${email}${password ? " (password set)" : ""}`, changes: before ? diff(before, rest) : undefined, by: admin.email }, tx);
+    await log({ action: `${before ? "user edited" : "user added"}: ${email}${password ? " (password set)" : ""}`, changes: before ? diff({ ...before, companyIds: codes(before.companyIds) }, { ...rest, companyIds: codes(rest.companyIds) }) : undefined, by: admin.email }, tx);
   });
   revalidatePath("/settings");
-  return { ok: true, message: before ? "Saved." : "User added. Tell them their password yourself; it is not mailed." };
+  const none = rest.allCompanies || rest.companyIds.length ? "" : " This person sees no company yet: tick at least one.";
+  return { ok: true, message: (before ? "Saved." : "User added. Tell them their password yourself; it is not mailed.") + none };
 }

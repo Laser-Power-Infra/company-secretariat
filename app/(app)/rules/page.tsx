@@ -27,18 +27,20 @@ export default async function RulesPage() {
         {admin && <LinkButton href="/rules/new">New rule</LinkButton>}
       </PageHeader>
       <div className="grid gap-5">
-        <Card title="Run the engine for every active company" sub="Creates what is missing, moves the dates of open tasks to match the rules, and marks tasks whose rule no longer applies as Not applicable. Filed tasks are never touched.">
-          <ActionForm action={runEngine} submit="Run engine" className="flex flex-wrap items-end gap-3 [&>div]:mt-0">
-            <label className="text-sm font-medium text-slate-800">
-              Financial year
-              <select name="fy" defaultValue={fy} className={`mt-1 ${inputClass}`}>
-                {[fy - 1, fy, fy + 1].map((y) => (
-                  <option key={y} value={y}>{fyLabel(y)}</option>
-                ))}
-              </select>
-            </label>
-          </ActionForm>
-        </Card>
+        {!user.companyIds && (
+          <Card title="Run the engine for every active company" sub="Creates what is missing, moves the dates of open tasks to match the rules, and marks tasks whose rule no longer applies as Not applicable. Filed tasks are never touched.">
+            <ActionForm action={runEngine} submit="Run engine" className="flex flex-wrap items-end gap-3 [&>div]:mt-0">
+              <label className="text-sm font-medium text-slate-800">
+                Financial year
+                <select name="fy" defaultValue={fy} className={`mt-1 ${inputClass}`}>
+                  {[fy - 1, fy, fy + 1].map((y) => (
+                    <option key={y} value={y}>{fyLabel(y)}</option>
+                  ))}
+                </select>
+              </label>
+            </ActionForm>
+          </Card>
+        )}
         {Object.entries(CATEGORIES).map(([key, name]) => {
           const list = rules.filter((r) => r.category === key);
           if (!list.length) return null;

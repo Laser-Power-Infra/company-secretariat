@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { mine, myCompanies } from "@/lib/access";
 import { Banner, EmptyState, PageHeader, Pager, SEG, btnClass, inputClass, pageArgs, pageOf, segItem } from "@/components/ui";
 import { MAIL_ROW, MAIL_URGENT, MailTable } from "@/components/mail-table";
 import { MAIL_PRIORITY } from "@/lib/constants";
@@ -14,7 +15,7 @@ type View = keyof typeof VIEWS;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 export default async function MailPage({ searchParams }: PageProps<"/mail">) {
-  await requireUser();
+  const user = await requireUser();
   const sp = await searchParams;
   const [company, mailbox, category, q] = [one(sp.company), one(sp.mailbox), one(sp.category), one(sp.q).trim()];
   const priority = one(sp.priority) in MAIL_PRIORITY ? (one(sp.priority) as MailPriority) : "";
@@ -33,6 +34,7 @@ export default async function MailPage({ searchParams }: PageProps<"/mail">) {
     all: {},
   };
   const w = {
+    AND: mine(user),
     ...(company && { companyId: company }),
     ...(mailbox && { mailbox }),
     ...(category && { category }),
@@ -41,15 +43,15 @@ export default async function MailPage({ searchParams }: PageProps<"/mail">) {
     ...VIEW_WHERE[view],
   };
   const [companies, mailboxes, categories, newest, total, mails] = await Promise.all([
-    prisma.company.findMany({ where: { status: { not: "DRAFT" } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    prisma.mailMatter.groupBy({ by: ["mailbox"], orderBy: { mailbox: "asc" } }),
-    prisma.mailMatter.groupBy({ by: ["category"], orderBy: { category: "asc" } }),
+    prisma.company.findMany({ where: { ...myCompanies(user), status: { not: "DRAFT" } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.mailMatter.groupBy({ by: ["mailbox"], where: mine(user), orderBy: { mailbox: "asc" } }),
+    prisma.mailMatter.groupBy({ by: ["category"], where: mine(user), orderBy: { category: "asc" } }),
     prisma.mailMatter.aggregate({ _max: { receivedAt: true } }),
     prisma.mailMatter.count({ where: w }),
     prisma.mailMatter.findMany({ where: w, include: MAIL_ROW, orderBy: urgent ? [...MAIL_URGENT] : { receivedAt: "desc" }, ...pageArgs(page) }),
   ]);
   const repeats = new Map(
-    (await prisma.mailMatter.groupBy({ by: ["duplicateOfId"], where: { status: "DUPLICATE", duplicateOfId: { in: mails.map((m) => m.id) } }, _count: { _all: true } })).map((g) => [g.duplicateOfId!, g._count._all]),
+    (await prisma.mailMatter.groupBy({ by: ["duplicateOfId"], where: { status: "DUPLICATE", AND: mine(user), duplicateOfId: { in: mails.map((m) => m.id) } }, _count: { _all: true } })).map((g) => [g.duplicateOfId!, g._count._all]),
   );
 
   const filters = { company, mailbox, category, priority, q };

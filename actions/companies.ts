@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { requireCompany } from "@/lib/access";
 import { f, readForm } from "@/lib/form";
 import { diff, log } from "@/lib/log";
 import { openYear } from "@/lib/open-year";
@@ -14,6 +15,7 @@ import { COMPANY_TYPES, FLAGS, PERSON_ROLES, type ActionState } from "@/lib/cons
 
 const keys = <T extends object>(o: T) => Object.keys(o) as [keyof T & string, ...(keyof T & string)[]];
 const done = (message: string): ActionState => ({ ok: true, message });
+const ALL_ONLY: ActionState = { ok: false, message: "Only a person who sees every company can do this." };
 const refresh = () => revalidatePath("/", "layout");
 
 const companySchema = z.object({
@@ -50,6 +52,7 @@ export async function saveCompany(_prev: ActionState, fd: FormData): Promise<Act
   const id = String(fd.get("id") ?? "");
 
   if (!id) {
+    if (user.companyIds) return ALL_ONLY;
     // C001, C002, …: the next number after the highest one in use.
     const last = await prisma.company.findFirst({ where: { code: { startsWith: "C" } }, orderBy: { code: "desc" }, select: { code: true } });
     const code = `C${String(Number(last?.code.slice(1) ?? 0) + 1).padStart(3, "0")}`;
@@ -59,6 +62,7 @@ export async function saveCompany(_prev: ActionState, fd: FormData): Promise<Act
     redirect(`/companies/${c.id}`);
   }
 
+  requireCompany(user, id);
   const before = await prisma.company.findUnique({ where: { id } });
   if (!before) return { ok: false, message: "This company no longer exists." };
   const changes = diff(before, data);
@@ -76,6 +80,7 @@ export async function setCompanyStatus(_prev: ActionState, fd: FormData): Promis
   const user = await requireUser();
   const id = String(fd.get("id"));
   const status = z.enum(["ACTIVE", "INACTIVE"]).parse(fd.get("status"));
+  requireCompany(user, id);
   const before = await prisma.company.findUniqueOrThrow({ where: { id } });
   if (before.status === status) return done("Nothing changed.");
   await prisma.$transaction(async (tx) => {
@@ -91,7 +96,10 @@ export async function setCompanyStatus(_prev: ActionState, fd: FormData): Promis
 export async function runEngine(_prev: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireUser();
   const fy = z.coerce.number().int().min(2020).max(2100).parse(fd.get("fy"));
-  const r = await openYear(fy, user.email, String(fd.get("id") ?? "") || undefined);
+  const id = String(fd.get("id") ?? "");
+  if (id) requireCompany(user, id);
+  else if (user.companyIds) return ALL_ONLY;
+  const r = await openYear(fy, user.email, id || undefined);
   refresh();
   if (!r.companies) return { ok: false, message: "Only an Active company gets tasks. Activate it first." };
   return done(`Done: ${r.created} created, ${r.moved} dates moved, ${r.notApplicable} set not applicable, ${r.reopened} reopened.`);
@@ -120,6 +128,7 @@ export async function savePerson(_prev: ActionState, fd: FormData): Promise<Acti
   if (error) return error;
   const id = String(fd.get("id") ?? "");
   const before = id ? await prisma.person.findUniqueOrThrow({ where: { id } }) : null;
+  requireCompany(user, data.companyId, before?.companyId ?? data.companyId);
   const changes = before ? diff(before, data) : undefined;
   if (changes && !Object.keys(changes).length) return done("Nothing changed.");
   await prisma.$transaction(async (tx) => {
@@ -149,6 +158,7 @@ export async function saveLicence(_prev: ActionState, fd: FormData): Promise<Act
   if (error) return error;
   const id = String(fd.get("id") ?? "");
   const before = id ? await prisma.licence.findUniqueOrThrow({ where: { id } }) : null;
+  requireCompany(user, data.companyId, before?.companyId ?? data.companyId);
   const changes = before ? diff(before, data) : undefined;
   if (changes && !Object.keys(changes).length) return done("Nothing changed.");
   await prisma.$transaction(async (tx) => {

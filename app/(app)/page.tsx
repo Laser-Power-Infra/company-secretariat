@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { mine, myCompanies } from "@/lib/access";
 import { BAR, Card, Chip, EmptyState, LinkButton, PageHeader, Pager, SEG, Table, btnClass, inputClass, pageArgs, pageOf, segItem, type Tone } from "@/components/ui";
 import { DOCS_TONE, TASK_ROW, TaskTable } from "@/components/task-table";
 import { MAIL_ROW, MAIL_URGENT, MailTable } from "@/components/mail-table";
@@ -24,7 +25,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 type CompanyRow = { id: string; name: string; type: CompanyType; flags: string[]; overdue: number; soon: number; open: number; mail: number; docs: number; complete: number; partial: number; next: string | null };
 
 export default async function Dashboard({ searchParams }: PageProps<"/">) {
-  await requireUser();
+  const user = await requireUser();
   const sp = await searchParams;
   const now = today();
   const [company, area] = [one(sp.company), one(sp.area)];
@@ -42,7 +43,7 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
   const [y, m] = month.split("-").map(Number);
   const first = day(y, m, 1);
   const last = day(y, m, 31); // clamps to the month's last day
-  const W = { company: { status: "ACTIVE" as const }, ...(company && { companyId: company }), ...(area && { rule: { category: area } }) };
+  const W = { AND: mine(user), company: { status: "ACTIVE" as const }, ...(company && { companyId: company }), ...(area && { rule: { category: area } }) };
   // "Filed" counts from the start of last financial year.
   const VIEW_WHERE = { overdue: where.overdue(now), next30: where.dueSoon(now), open: where.open, filed: { status: "FILED" as const, fy: { gte: fyOf(now) - 1 } } };
   const shownWhere = { ...W, ...VIEW_WHERE[view] };
@@ -50,10 +51,10 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
   const openSql = Prisma.sql`t.status NOT IN ('FILED', 'NOT_APPLICABLE')`;
   const [day0, day30] = [iso(now), iso(addDays(now, 30))]; // sent as text and cast, so the database's time zone cannot shift the day
 
-  const mailW = { ...(company && { companyId: company }), ...mailWhere.open };
+  const mailW = { AND: mine(user), ...(company && { companyId: company }), ...mailWhere.open };
 
   const [companies, overdue, soon, missing, filed, shownTotal, shown, chaseTotal, chase, worst, rows, cal, forms, mailOpen, mailLate, mails] = await Promise.all([
-    prisma.company.findMany({ where: { status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }), // the filter's options
+    prisma.company.findMany({ where: { ...myCompanies(user), status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }), // the filter's options
     prisma.task.count({ where: { ...W, ...VIEW_WHERE.overdue } }),
     prisma.task.count({ where: { ...W, ...VIEW_WHERE.next30 } }),
     prisma.task.count({ where: { ...W, ...where.docsMissing } }),
@@ -78,7 +79,7 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
           ORDER BY t."dueDate", t.code LIMIT 1) AS next
       FROM "Company" c
       LEFT JOIN (SELECT t.* FROM "Task" t ${area ? Prisma.sql`JOIN "Rule" r ON r.id = t."ruleId" AND r.category = ${area}` : Prisma.empty}) t ON t."companyId" = c.id
-      WHERE c.status = 'ACTIVE' ${company ? Prisma.sql`AND c.id = ${company}` : Prisma.empty}
+      WHERE c.status = 'ACTIVE' ${company ? Prisma.sql`AND c.id = ${company}` : Prisma.empty} ${user.companyIds ? Prisma.sql`AND c.id = ANY(${user.companyIds})` : Prisma.empty}
       GROUP BY c.id
       ORDER BY overdue DESC, soon DESC, c.name
       LIMIT ${pageArgs(cp).take} OFFSET ${pageArgs(cp).skip}`,
@@ -103,7 +104,7 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
       <>
         <PageHeader title="Client compliance dashboard" />
         <EmptyState>
-          No active company yet. <Link href="/companies" className="text-blue-700 underline">Add and activate a company</Link> to list its filings.
+          {user.companyIds ? "None of your companies is active yet. An admin chooses your companies in Settings." : <>No active company yet. <Link href="/companies" className="text-blue-700 underline">Add and activate a company</Link> to list its filings.</>}
         </EmptyState>
         <div className="mt-5">{mailCard}</div>
       </>

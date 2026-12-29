@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { requireCompany } from "@/lib/access";
 import { f, readForm } from "@/lib/form";
 import { diff, log } from "@/lib/log";
 import { createEventTasks } from "@/lib/open-year";
@@ -33,6 +34,7 @@ export async function updateTask(_prev: ActionState, fd: FormData): Promise<Acti
   if (error) return error;
   const { id, ...data } = form;
   const before = await prisma.task.findUniqueOrThrow({ where: { id } });
+  requireCompany(user, before.companyId);
   if (before.status === "FILED") return { ok: false, message: "This task is filed. Its record cannot be changed here." };
   // All documents in and verified → the task is ready to file.
   if (data.docsStatus === "COMPLETE" && before.docsStatus !== "COMPLETE" && BEFORE_READY.includes(data.status)) data.status = "READY_TO_FILE";
@@ -54,6 +56,7 @@ export async function addDocument(_prev: ActionState, fd: FormData): Promise<Act
   const { data, error } = readForm(documentSchema, fd);
   if (error) return error;
   const task = await prisma.task.findUniqueOrThrow({ where: { id: data.taskId } });
+  requireCompany(user, task.companyId);
   await prisma.$transaction(async (tx) => {
     await tx.document.create({ data: { ...data, receivedOn: data.receivedOn ?? today(), createdBy: user.email } });
     if (task.docsStatus === "NOT_RECEIVED") await tx.task.update({ where: { id: task.id }, data: { docsStatus: "PARTIAL", updatedBy: user.email } });
@@ -67,6 +70,7 @@ export async function addDocument(_prev: ActionState, fd: FormData): Promise<Act
 export async function verifyDocument(_prev: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireUser();
   const doc = await prisma.document.findUniqueOrThrow({ where: { id: String(fd.get("id")) }, include: { task: true } });
+  requireCompany(user, doc.task.companyId);
   const reject = fd.get("verdict") === "reject";
   const note = String(fd.get("note") ?? "").trim();
   if (reject && !note) return { ok: false, message: "Say what is wrong with the document, so the client can be told." };
@@ -89,6 +93,7 @@ export async function recordFiling(_prev: ActionState, fd: FormData): Promise<Ac
   const { taskId, ...data } = form;
   if (data.filedOn > today()) return { ok: false, message: "Filed on cannot be a future date." };
   const task = await prisma.task.findUniqueOrThrow({ where: { id: taskId }, include: { filing: true } });
+  requireCompany(user, task.companyId);
   const changes = task.filing ? diff(task.filing, data) : undefined;
   await prisma.$transaction(async (tx) => {
     await tx.filing.upsert({ where: { taskId }, create: { taskId, ...data, filedBy: user.email }, update: data });
@@ -106,6 +111,7 @@ export async function reportEvent(_prev: ActionState, fd: FormData): Promise<Act
   const user = await requireUser();
   const { data, error } = readForm(eventSchema, fd);
   if (error) return error;
+  requireCompany(user, data.companyId);
   if (data.eventDate > today()) return { ok: false, message: "Event date cannot be in the future." };
   const { enabledCategories } = await getSettings();
   const made = await prisma.$transaction(async (tx) => {

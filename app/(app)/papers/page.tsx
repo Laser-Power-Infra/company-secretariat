@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { mine, myCompanies } from "@/lib/access";
 import { Chip, EmptyState, PageHeader, Pager, Table, btnClass, inputClass, pageArgs, pageOf } from "@/components/ui";
 import { fmt } from "@/lib/dates";
 
@@ -10,7 +11,7 @@ const NONE = "none";
 const link = "whitespace-nowrap text-blue-700 underline";
 
 export default async function PapersPage({ searchParams }: PageProps<"/papers">) {
-  await requireUser();
+  const user = await requireUser();
   const sp = await searchParams;
   const [company, kind, q] = [one(sp.company), one(sp.kind), one(sp.q).trim().slice(0, 200)];
   const page = pageOf(sp.page);
@@ -20,12 +21,12 @@ export default async function PapersPage({ searchParams }: PageProps<"/papers">)
   const w = {
     ...(company && { companyId: company === NONE ? null : company }),
     ...(kind && { kind }),
-    AND: words.map((word) => ({ OR: [{ fileName: has(word) }, { location: has(word) }] })),
+    AND: [mine(user), ...words.map((word) => ({ OR: [{ fileName: has(word) }, { location: has(word) }] }))],
   };
   const [byCompany, kinds, companies, total, papers] = await Promise.all([
-    prisma.paper.groupBy({ by: ["companyId"], _count: { _all: true } }),
-    prisma.paper.groupBy({ by: ["kind"], orderBy: { kind: "asc" }, _count: { _all: true } }),
-    prisma.company.findMany({ orderBy: { code: "asc" }, select: { id: true, name: true } }),
+    prisma.paper.groupBy({ by: ["companyId"], where: mine(user), _count: { _all: true } }),
+    prisma.paper.groupBy({ by: ["kind"], where: mine(user), orderBy: { kind: "asc" }, _count: { _all: true } }),
+    prisma.company.findMany({ where: myCompanies(user), orderBy: { code: "asc" }, select: { id: true, name: true } }),
     prisma.paper.count({ where: w }),
     prisma.paper.findMany({ where: w, include: { company: { select: { id: true, name: true } } }, orderBy: [{ changedOn: { sort: "desc", nulls: "last" } }, { fileName: "asc" }, { id: "asc" }], ...pageArgs(page) }),
   ]);

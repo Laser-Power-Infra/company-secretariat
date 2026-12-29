@@ -108,6 +108,8 @@ model User {
   role         UserRole @default(STAFF)
   passwordHash String?
   active       Boolean  @default(true)
+  allCompanies Boolean  @default(false) // staff: sees every company. An admin always does.
+  companyIds   String[] // staff without allCompanies: the companies an admin ticked for them (lib/access.ts)
   createdAt    DateTime @default(now())
 }
 

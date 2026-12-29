@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { canSee, requireCompany } from "@/lib/access";
 import { f, readForm } from "@/lib/form";
 import { diff, log } from "@/lib/log";
 import { companyKey } from "@/lib/mail-matters";
@@ -31,6 +32,7 @@ export async function setMailStatus(_prev: ActionState, fd: FormData): Promise<A
   const { data, error } = readForm(statusSchema, fd);
   if (error) return error;
   const before = await prisma.mailMatter.findUniqueOrThrow({ where: { id: data.id } });
+  requireCompany(user, before.companyId);
   if (before.status === data.status) return done("Nothing changed.");
   if (data.status === "DUPLICATE") return REPEAT_BY_HAND;
   await prisma.$transaction(async (tx) => {
@@ -61,6 +63,8 @@ export async function saveMail(_prev: ActionState, fd: FormData): Promise<Action
   const { id, remember, ...rest } = form;
   const data = { ...rest, category: rest.category ?? "", actionRequired: rest.actionRequired ?? "" };
   const before = await prisma.mailMatter.findUniqueOrThrow({ where: { id } });
+  requireCompany(user, before.companyId);
+  if (!canSee(user, data.companyId)) return { ok: false, message: "Pick one of your companies. Only a person who sees every company can leave a mail without one." };
   if (data.status === "DUPLICATE" && before.status !== "DUPLICATE") return REPEAT_BY_HAND;
   if (data.taskId && !(await prisma.task.findFirst({ where: { id: data.taskId, companyId: data.companyId ?? "" } }))) return { ok: false, message: "The linked task must belong to the same company. Pick the company first, save, then pick the task." };
 

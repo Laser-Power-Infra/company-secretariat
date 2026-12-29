@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { mine, myCompanies } from "@/lib/access";
 import { PageHeader, Pager, SEG, btnClass, inputClass, pageArgs, pageOf, segItem } from "@/components/ui";
 import { TASK_ROW, TaskTable } from "@/components/task-table";
 import { CATEGORIES } from "@/lib/constants";
@@ -12,7 +13,7 @@ type View = keyof typeof VIEWS;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
-  await requireUser();
+  const user = await requireUser();
   const sp = await searchParams;
   const [company, area, due] = [one(sp.company), one(sp.area), one(sp.due)];
   const view: View = one(sp.view) in VIEWS ? (one(sp.view) as View) : "open";
@@ -22,12 +23,13 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
   const page = pageOf(sp.page);
   const closed = !dueDate && (view === "filed" || view === "na");
   const w = {
+    AND: mine(user),
     ...(company && { companyId: company }),
     ...(area && { rule: { category: area } }),
     ...(dueDate ? { dueDate } : view === "overdue" ? where.overdue(now) : view === "next30" ? where.dueSoon(now) : view === "open" ? where.open : { status: view === "filed" ? ("FILED" as const) : ("NOT_APPLICABLE" as const) }),
   };
   const [companies, total, tasks] = await Promise.all([
-    prisma.company.findMany({ where: { status: { not: "DRAFT" } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.company.findMany({ where: { ...myCompanies(user), status: { not: "DRAFT" } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     prisma.task.count({ where: w }),
     // Closed tasks newest first; everything else in the order it falls due.
     prisma.task.findMany({ where: w, include: TASK_ROW, orderBy: [{ dueDate: closed ? "desc" : "asc" }, { code: "asc" }], ...pageArgs(page) }),

@@ -9,6 +9,7 @@ import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
 import { prisma } from "@/lib/prisma";
 import { verifyPassword } from "@/lib/password";
+import { companyIdsOf } from "@/lib/access";
 import type { UserRole } from "@/generated/prisma/enums";
 
 /** Google sign-in is optional: it is offered only when its credentials are in the environment. */
@@ -46,17 +47,17 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   },
 });
 
-export type SessionUser = { email: string; name: string; role: UserRole };
+export type SessionUser = { email: string; name: string; role: UserRole; /** The companies this user may see; null = all. */ companyIds: string[] | null };
 
 export const getUser = cache(async (): Promise<SessionUser | null> => {
   // Local development only: lets the app run before any account exists.
   if (process.env.NODE_ENV !== "production" && process.env.DEV_USER_EMAIL) {
-    return { email: process.env.DEV_USER_EMAIL.toLowerCase(), name: "Dev user", role: "ADMIN" };
+    return { email: process.env.DEV_USER_EMAIL.toLowerCase(), name: "Dev user", role: "ADMIN", companyIds: null };
   }
   const session = await auth();
   // Looked up on every request, so switching an account off takes effect at once.
   const row = await activeUser(session?.user?.email ?? "");
-  return row ? { email: row.email, name: row.name, role: row.role } : null;
+  return row ? { email: row.email, name: row.name, role: row.role, companyIds: companyIdsOf(row) } : null;
 });
 
 /** For pages and server actions: sends anyone who is not signed in to the sign-in page. */

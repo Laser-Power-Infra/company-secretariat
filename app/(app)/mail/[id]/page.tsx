@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { canSee, mine, myCompanies } from "@/lib/access";
 import { ActionForm } from "@/components/action-form";
 import { Banner, Card, Checkbox, Chip, FORM_GRID, Input, PageHeader, Select, Textarea } from "@/components/ui";
 import { MAIL_STATUS_TONE, MailDue, PRIORITY_TONE } from "@/components/mail-table";
@@ -17,14 +18,14 @@ export default async function MailMatterPage({ params }: PageProps<"/mail/[id]">
   const user = await requireUser();
   const { id } = await params;
   const m = await prisma.mailMatter.findUnique({ where: { id }, include: { company: true, task: { include: { rule: true } }, logs: { orderBy: { at: "desc" }, take: 50 } } });
-  if (!m) notFound();
+  if (!m || !canSee(user, m.companyId)) notFound();
   const now = today();
   const [companies, tasks, repeats, original] = await Promise.all([
-    prisma.company.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.company.findMany({ where: myCompanies(user), orderBy: { name: "asc" }, select: { id: true, name: true } }),
     // The company's open tasks, plus the linked one even if it has since been filed.
     m.companyId ? prisma.task.findMany({ where: { companyId: m.companyId, OR: [where.open, { id: m.taskId ?? "" }] }, include: { rule: { select: { form: true } } }, orderBy: { dueDate: "asc" }, take: 200 }) : [],
-    prisma.mailMatter.findMany({ where: { duplicateOfId: m.id, status: "DUPLICATE" }, orderBy: { receivedAt: "asc" }, select: { id: true, receivedAt: true, subject: true } }),
-    m.duplicateOfId ? prisma.mailMatter.findUnique({ where: { id: m.duplicateOfId }, select: { id: true, subject: true, receivedAt: true } }) : null,
+    prisma.mailMatter.findMany({ where: { AND: mine(user), duplicateOfId: m.id, status: "DUPLICATE" }, orderBy: { receivedAt: "asc" }, select: { id: true, receivedAt: true, subject: true } }),
+    m.duplicateOfId ? prisma.mailMatter.findFirst({ where: { AND: mine(user), id: m.duplicateOfId }, select: { id: true, subject: true, receivedAt: true } }) : null,
   ]);
   const late = mailOverdue(m, now);
   const repeat = m.status === "DUPLICATE";

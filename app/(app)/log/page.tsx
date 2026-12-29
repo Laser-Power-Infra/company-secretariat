@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { mine, myCompanies } from "@/lib/access";
 import { EmptyState, PageHeader, Pager, Table, btnClass, inputClass, pageArgs, pageOf } from "@/components/ui";
 import { fmtTime } from "@/lib/dates";
 
@@ -9,13 +10,13 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 const show = (v: unknown) => (v == null ? "blank" : Array.isArray(v) ? v.join(", ") || "none" : String(v));
 
 export default async function LogPage({ searchParams }: PageProps<"/log">) {
-  await requireUser();
+  const user = await requireUser();
   const sp = await searchParams;
   const [company, q] = [one(sp.company), one(sp.q).trim()];
   const page = pageOf(sp.page);
-  const where = { ...(company && { companyId: company }), ...(q && { action: { contains: q, mode: "insensitive" as const } }) };
+  const where = { AND: mine(user), ...(company && { companyId: company }), ...(q && { action: { contains: q, mode: "insensitive" as const } }) };
   const [companies, total, rows] = await Promise.all([
-    prisma.company.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.company.findMany({ where: myCompanies(user), orderBy: { name: "asc" }, select: { id: true, name: true } }),
     prisma.log.count({ where }),
     prisma.log.findMany({ where, orderBy: [{ at: "desc" }, { id: "desc" }], ...pageArgs(page), include: { company: { select: { name: true } }, task: { select: { id: true, code: true } } } }),
   ]);

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { mine, myCompanies } from "@/lib/access";
 import { ActionForm } from "@/components/action-form";
 import { Card, EmptyState, FORM_GRID, Input, PageHeader, Pager, Select, Table, Textarea, pageArgs, pageOf } from "@/components/ui";
 import { reportEvent } from "@/actions/tasks";
@@ -8,12 +9,12 @@ import { EVENT_TYPES } from "@/lib/constants";
 import { fmt, iso, today } from "@/lib/dates";
 
 export default async function EventsPage({ searchParams }: PageProps<"/events">) {
-  await requireUser();
+  const user = await requireUser();
   const page = pageOf((await searchParams).page);
   const [companies, total, events] = await Promise.all([
-    prisma.company.findMany({ where: { status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    prisma.event.count(),
-    prisma.event.findMany({ orderBy: [{ eventDate: "desc" }, { id: "desc" }], ...pageArgs(page), include: { company: { select: { name: true } }, tasks: { select: { id: true, rule: { select: { form: true } } } } } }),
+    prisma.company.findMany({ where: { ...myCompanies(user), status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.event.count({ where: mine(user) }),
+    prisma.event.findMany({ where: mine(user), orderBy: [{ eventDate: "desc" }, { id: "desc" }], ...pageArgs(page), include: { company: { select: { name: true } }, tasks: { select: { id: true, rule: { select: { form: true } } } } } }),
   ]);
   const now = iso(today());
   return (

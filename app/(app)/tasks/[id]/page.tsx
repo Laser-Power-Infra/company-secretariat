@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { canSee } from "@/lib/access";
 import { ActionForm } from "@/components/action-form";
 import { Card, Chip, FORM_GRID, Input, PageHeader, Select, Table, Textarea, inr, inputClass } from "@/components/ui";
 import { DOCS_TONE, STATUS_TONE } from "@/components/task-table";
@@ -15,13 +16,13 @@ import { isOverdue } from "@/lib/status";
 const EDITABLE_STATUS = Object.fromEntries(Object.entries(TASK_STATUS).filter(([k]) => k !== "FILED"));
 
 export default async function TaskPage({ params }: PageProps<"/tasks/[id]">) {
-  await requireUser();
+  const user = await requireUser();
   const { id } = await params;
   const t = await prisma.task.findUnique({
     where: { id },
     include: { rule: true, company: true, person: true, licence: true, event: true, filing: true, documents: { orderBy: { receivedOn: "asc" } }, logs: { orderBy: { at: "desc" }, take: 50 }, mails: { include: MAIL_ROW, orderBy: { receivedAt: "desc" } } },
   });
-  if (!t) notFound();
+  if (!t || !canSee(user, t.companyId)) notFound();
   const now = today();
   const late = isOverdue(t, now);
   const filed = t.status === "FILED";

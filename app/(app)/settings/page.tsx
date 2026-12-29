@@ -9,7 +9,7 @@ import type { User } from "@/generated/prisma/client";
 
 const ROLES = { ADMIN: "Admin (rules, settings, users)", STAFF: "Staff" };
 
-function UserForm({ user: u }: { user?: User }) {
+function UserForm({ user: u, companies }: { user?: User; companies: Record<string, string> }) {
   return (
     <ActionForm action={saveUser} submit={u ? "Save" : "Add user"} reset={!u}>
       <div className={FORM_GRID}>
@@ -18,6 +18,8 @@ function UserForm({ user: u }: { user?: User }) {
         <Select name="role" label="Role" options={ROLES} defaultValue={u?.role ?? "STAFF"} />
         <Input name="password" label={u ? "New password" : "Password"} type="password" autoComplete="new-password" minLength={8} maxLength={200} hint={u ? "Leave blank to keep the current one." : "8 or more characters. Leave blank if they will sign in with Google only."} />
         <Checkbox name="active" label="Can sign in" defaultChecked={u?.active ?? true} />
+        <Checkbox name="allCompanies" label="Sees every company" defaultChecked={u ? u.role === "ADMIN" || u.allCompanies : false} />
+        <CheckGroup name="companyIds" legend="Or only these companies" hint="Used when “Sees every company” is not ticked. An admin always sees every company." options={companies} selected={u?.companyIds ?? []} />
       </div>
     </ActionForm>
   );
@@ -25,7 +27,9 @@ function UserForm({ user: u }: { user?: User }) {
 
 export default async function SettingsPage() {
   await requireAdmin();
-  const [s, users] = await Promise.all([getSettings(), prisma.user.findMany({ orderBy: { email: "asc" } })]);
+  const [s, users, companyRows] = await Promise.all([getSettings(), prisma.user.findMany({ orderBy: { email: "asc" } }), prisma.company.findMany({ orderBy: { code: "asc" }, select: { id: true, name: true } })]);
+  const companies = Object.fromEntries(companyRows.map((c) => [c.id, c.name]));
+  const seen = (u: User) => (u.role === "ADMIN" || u.allCompanies ? "Every company" : companyRows.filter((c) => u.companyIds.includes(c.id)).map((c) => c.name).join(", ") || "None yet");
   const mailReady = Boolean(process.env.N8N_MAIL_URL && process.env.N8N_MAIL_KEY);
   return (
     <>
@@ -61,6 +65,7 @@ export default async function SettingsPage() {
                 <th>Name</th>
                 <th>Role</th>
                 <th>Can sign in</th>
+                <th>Sees</th>
                 <th />
               </tr>
             </thead>
@@ -71,11 +76,12 @@ export default async function SettingsPage() {
                   <td>{u.name}</td>
                   <td>{u.role === "ADMIN" ? "Admin" : "Staff"}</td>
                   <td>{u.active ? "Yes" : "No"}</td>
+                  <td>{seen(u)}</td>
                   <td className="min-w-24">
                     <details>
                       <summary className="cursor-pointer text-sm font-medium text-blue-700 underline">Edit</summary>
                       <div className="mt-3 w-[min(48rem,80vw)]">
-                        <UserForm user={u} />
+                        <UserForm user={u} companies={companies} />
                       </div>
                     </details>
                   </td>
@@ -86,7 +92,7 @@ export default async function SettingsPage() {
           <details className="mt-3" open={!users.length}>
             <summary className="cursor-pointer text-sm font-medium text-blue-700 underline">Add a user</summary>
             <div className="mt-3">
-              <UserForm />
+              <UserForm companies={companies} />
             </div>
           </details>
         </Card>

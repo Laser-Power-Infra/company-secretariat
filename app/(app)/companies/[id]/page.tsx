@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { canSee } from "@/lib/access";
 import { ActionForm } from "@/components/action-form";
 import { Banner, Card, Chip, LinkButton, PageHeader, Table, inputClass } from "@/components/ui";
 import { CompanyForm, LicenceForm, PersonForm } from "@/components/company-forms";
@@ -15,13 +16,13 @@ import { where } from "@/lib/status";
 const summary = "cursor-pointer text-sm font-medium text-blue-700 underline";
 
 export default async function CompanyPage({ params }: PageProps<"/companies/[id]">) {
-  await requireUser();
+  const user = await requireUser();
   const { id } = await params;
   const c = await prisma.company.findUnique({
     where: { id },
     include: { people: { orderBy: [{ role: "asc" }, { name: "asc" }] }, licences: { orderBy: { type: "asc" } } },
   });
-  if (!c) notFound();
+  if (!c || !canSee(user, c.id)) notFound();
   const now = today();
   const fy = fyOf(now);
   // The next 15 open tasks only: the full, paged list is on the Tasks page.
