@@ -55,9 +55,16 @@ header `x-api-key: <MAIL_INGEST_KEY>` (one HTTP Request node, "Send to dashboard
 - Old sheet rows are loaded once by posting them to the same endpoint with `"source": "import"`; the setting
   "Old sheet rows: Done if received before" decides which come in as Done.
 
+## Papers
+
+The Papers page lists where each company secretary paper is kept: its folder on the office server, or its Drive file and
+mail. It holds no files. The company and the kind were read from file and folder names, so treat them as a guide.
+
+On Vercel, a production build first applies new database migrations (`vercel-build` in `package.json`). Preview builds do not.
+
 ## Loading companies and licences from a list
 
-`POST /api/import` with the header `x-api-key: <IMPORT_KEY>` adds companies (as Draft) and licences from a list, and maps
+`POST /api/import` with the header `x-api-key: <IMPORT_KEY>` adds companies (as Draft), licences and papers from a list, and maps
 waiting mails to the new companies. It never changes or removes a row that is already there. Send `"dryRun": true` first to
 see what it would do. `IMPORT_KEY` is set only for the load and removed afterwards; without it the address refuses everyone.
 

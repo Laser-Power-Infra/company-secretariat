@@ -10,6 +10,7 @@ const NAV = [
   { href: "/tasks", label: "Tasks" },
   { href: "/mail", label: "Mail matters" },
   { href: "/companies", label: "Companies" },
+  { href: "/papers", label: "Papers" },
   { href: "/events", label: "Events" },
   { href: "/rules", label: "Rules" },
   { href: "/log", label: "Audit trail" },

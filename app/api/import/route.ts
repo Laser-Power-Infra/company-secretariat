@@ -1,10 +1,10 @@
-// One-off load of the client master: companies and their licences, posted from a list kept outside the app.
+// One-off load of the client master: companies, their licences and where their papers are kept, posted from a list kept outside the app.
 //
-//   POST /api/import   header  x-api-key: <IMPORT_KEY>   body {"dryRun": true, "companies": […], "licences": […]}
+//   POST /api/import   header  x-api-key: <IMPORT_KEY>   body {"dryRun": true, "companies": […], "licences": […], "papers": […]}
 //
 // Unset IMPORT_KEY (the normal state) refuses everyone: set it for the load, remove it afterwards.
 // It only ever adds. A company already here (same name, short name or CIN) and a licence already here (same company,
-// type and number) are left exactly as they are, so posting the same list again changes nothing.
+// type and number, or for a paper the same place and file name) are left exactly as they are, so posting the same list again changes nothing.
 // New companies come in as Draft: a person checks and activates each one on its page.
 // "dryRun": true answers what would happen and saves nothing.
 import { z } from "zod";
@@ -29,6 +29,15 @@ const schema = z.object({
     .array(z.object({ company: f.text, type: f.text, number: f.optText, authority: f.optText, state: f.optText, issuedOn: f.optDate, expiryDate: f.optDate, fileUrl: f.url }).strict())
     .max(1000)
     .default([]),
+  // In parts of up to 2,000, to stay under the host's body limit.
+  papers: z
+    .array(
+      z
+        .object({ company: f.text, kind: f.text, fileName: f.text, location: f.text, source: z.enum(["server", "mail"]), fileUrl: f.url, mailUrl: f.url, changedOn: f.optDate })
+        .strict(),
+    )
+    .max(2000)
+    .default([]),
 });
 
 const licenceKey = (l: { companyId: string; type: string; number: string | null }) => [l.companyId, companyKey(l.type), companyKey(l.number ?? "")].join("|");
@@ -37,7 +46,7 @@ export async function POST(req: Request) {
   if (!hasKey(req, process.env.IMPORT_KEY)) return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ ok: false, error: "Bad list", issues: parsed.error.issues.slice(0, 20).map((i) => `${i.path.join(".")}: ${i.message}`) }, { status: 400 });
-  const { dryRun, companies, licences } = parsed.data;
+  const { dryRun, companies, licences, papers } = parsed.data;
 
   try {
     // One transaction: the whole list goes in, or none of it.
@@ -81,6 +90,11 @@ export async function POST(req: Request) {
           for (const [companyId, count] of Object.entries(perCompany)) await log({ companyId, action: `${count} licences loaded from a list`, channel: "JOB", by: BY }, tx);
         }
 
+        // A paper whose company is not in the app (or is "more than one") is kept, without a company.
+        const paperRows = papers.map(({ company, ...p }) => ({ ...p, companyRaw: company, companyId: find(company) ?? null }));
+        const papersAdded = dryRun || !papers.length ? null : (await tx.paper.createMany({ data: paperRows, skipDuplicates: true })).count;
+        if (papersAdded) await log({ action: `${papersAdded} papers loaded from a list`, channel: "JOB", by: BY }, tx);
+
         // Mails that came in before their company was here. Each keeps the AI's text; only an exact name or CIN match is mapped.
         const waiting = await tx.mailMatter.findMany({ where: { companyId: null }, select: { id: true, companyRaw: true } });
         const mapped = waiting.flatMap((m) => {
@@ -98,12 +112,14 @@ export async function POST(req: Request) {
           companiesAdded: added,
           licencesAdded: rows.length,
           licencesSkipped: licences.length - rows.length,
+          papersAdded, // null in a dry run
+          papersWithoutCompany: paperRows.filter((p) => !p.companyId).length,
           unknownCompanies: [...unknownCompanies],
           mailsMapped: mapped.length,
           mailsStillUnmapped: waiting.length - mapped.length,
         };
       },
-      { timeout: 50_000 },
+      { maxWait: 15_000, timeout: 40_000 } /* the first call after a quiet time waits for the database to wake */,
     );
     return Response.json({ ok: true, dryRun, ...result });
   } catch (e) {

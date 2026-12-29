@@ -150,6 +150,7 @@ model Company {
   logs     Log[]
   mails    MailMatter[]
   aliases  CompanyAlias[]
+  papers   Paper[]
 }
 
 // Directors, KMP, auditors, accountants and the rest. The director fields stay empty for the others.
@@ -389,6 +390,27 @@ model CompanyAlias {
   company   Company  @relation(fields: [companyId], references: [id])
   createdAt DateTime @default(now())
   createdBy String
+}
+
+// Where one company paper is kept: a file on the office server, or an attachment kept in Drive. Only the place, never the file.
+// Filled from a list (POST /api/import). The company and kind were read from the file and folder names, so they can be wrong.
+model Paper {
+  id          String    @id @default(cuid())
+  companyId   String? // null = not known yet, or more than one company: see companyRaw
+  company     Company?  @relation(fields: [companyId], references: [id])
+  companyRaw  String // the list's company text, kept as it came
+  kind        String // "Board resolutions", "Annual return", … as the list gives it
+  fileName    String
+  location    String // the server folder, or the subject of the mail it came with
+  source      String // "server" or "mail"
+  fileUrl     String?
+  mailUrl     String?
+  changedOn   DateTime? @db.Date
+  createdAt   DateTime  @default(now())
+
+  @@unique([source, location, fileName])
+  @@index([companyId, kind])
+  @@index([changedOn])
 }
 
 model Setting {

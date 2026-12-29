@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 // A tiny stand-in for the tables the import touches.
 const db = vi.hoisted(() => {
   type Row = Record<string, unknown>;
-  const t = { companies: [] as Row[], licences: [] as Row[], mails: [] as Row[], logs: [] as Row[] };
+  const t = { companies: [] as Row[], licences: [] as Row[], mails: [] as Row[], papers: [] as Row[], logs: [] as Row[] };
   const self = {
     t,
     company: {
@@ -15,6 +15,13 @@ const db = vi.hoisted(() => {
       },
     },
     licence: { findMany: async () => t.licences, createMany: async ({ data }: { data: Row[] }) => t.licences.push(...data) },
+    paper: {
+      createMany: async ({ data }: { data: Row[] }) => {
+        const fresh = data.filter((d) => !t.papers.some((p) => p.location === d.location && p.fileName === d.fileName));
+        t.papers.push(...fresh);
+        return { count: fresh.length };
+      },
+    },
     mailMatter: {
       findMany: async () => t.mails.filter((m) => m.companyId === null),
       updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: Row }) => t.mails.filter((m) => where.id.in.includes(m.id as string)).forEach((m) => Object.assign(m, data)),
@@ -83,4 +90,14 @@ test("a bad row refuses the whole list", async () => {
   const r = await post({ companies: [{ name: "X", type: "SHOP" }], licences: list.licences });
   expect(r.status).toBe(400);
   expect(db.t.companies).toHaveLength(0);
+});
+
+test("papers go in once; one whose company is not known keeps the list's words and no company", async () => {
+  const paper = { kind: "Board resolutions", fileName: "BR.pdf", location: "server folder", source: "server" };
+  const papers = [{ ...paper, company: "Beta Wires Ltd" }, { ...paper, fileName: "Minutes.pdf", company: "More than one company" }];
+  expect(await (await post({ ...list, papers, dryRun: true })).json()).toMatchObject({ papersAdded: null, papersWithoutCompany: 1 });
+  expect(db.t.papers).toHaveLength(0);
+  expect(await (await post({ ...list, papers })).json()).toMatchObject({ papersAdded: 2, papersWithoutCompany: 1 });
+  expect(db.t.papers.map((p) => [p.companyId, p.companyRaw])).toEqual([["c2", "Beta Wires Ltd"], [null, "More than one company"]]);
+  expect(await (await post({ papers })).json()).toMatchObject({ papersAdded: 0 });
 });
