@@ -55,6 +55,12 @@ header `x-api-key: <MAIL_INGEST_KEY>` (one HTTP Request node, "Send to dashboard
 - Old sheet rows are loaded once by posting them to the same endpoint with `"source": "import"`; the setting
   "Old sheet rows: Done if received before" decides which come in as Done.
 
+## Loading companies and licences from a list
+
+`POST /api/import` with the header `x-api-key: <IMPORT_KEY>` adds companies (as Draft) and licences from a list, and maps
+waiting mails to the new companies. It never changes or removes a row that is already there. Send `"dryRun": true` first to
+see what it would do. `IMPORT_KEY` is set only for the load and removed afterwards; without it the address refuses everyone.
+
 ## Checks
 
 `npm run typecheck` · `npm run lint` · `npm test` · `npm run build`
